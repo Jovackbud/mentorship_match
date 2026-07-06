@@ -2,11 +2,7 @@ from sqlalchemy import create_engine, text
 import os
 
 # Your connection details
-PROJECT_REF = "bhrjkbtejreepnhvfzvj"  # Your project ref
-PASSWORD = "080789434Jr$$73"
-HOST = "aws-0-us-east-1.pooler.supabase.com"
-PORT = "6543"
-DB = "postgres"
+
 
 # Build the connection string
 DATABASE_URL = f"postgresql://postgres.{PROJECT_REF}:{PASSWORD}@{HOST}:{PORT}/{DB}"
