@@ -1,17 +1,14 @@
 # src/main.py
 import logging
 from fastapi import FastAPI
-from fastapi.templating import Jinja2Templates
 from starlette.staticfiles import StaticFiles
 
 from .config import get_settings
-from .database import create_db_and_tables, SessionLocal
-from .core.embeddings import load_embedding_model
-from .services.matching_service import MatchingService
+from .database import create_db_and_tables
 from .routers import auth_router, profile_router, mentorship_router, frontend_router, matching_router, feedback_router
 
 # Configure logging
-logging.basicConfig(level=logging.DEBUG, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 settings = get_settings()
@@ -29,39 +26,28 @@ app.mount("/static", StaticFiles(directory="src/static"), name="static")
 app.include_router(auth_router.router)
 app.include_router(profile_router.router)
 app.include_router(mentorship_router.router)
-app.include_router(matching_router.router)  
+app.include_router(matching_router.router)
 app.include_router(frontend_router.router)
 app.include_router(feedback_router.router)
 
 @app.on_event("startup")
 async def startup_event():
-    """Initialize application on startup"""
-    logger.info("Application startup event triggered.")
+    """Minimal startup - no heavy operations"""
+    logger.info("🚀 Application starting...")
     try:
+        # Only create database tables (low memory)
         create_db_and_tables()
-        load_embedding_model()
-        
-        with SessionLocal() as db:
-            matching_service = MatchingService(db)
-            matching_service.initialize_faiss_with_mentors()
-        
-        logger.info("Startup sequence completed successfully.")
+        logger.info("✅ Database tables ready")
+        logger.info("✅ Application started successfully")
     except Exception as e:
-        logger.critical(f"Critical error during startup: {e}", exc_info=True)
+        logger.error(f"❌ Startup error: {e}")
+        raise
 
 @app.get("/health")
 async def health_check():
     """Health check endpoint"""
-    try:
-        # Check FAISS index status
-        from .core.vector_store import faiss_index_manager
-        faiss_stats = faiss_index_manager.get_stats()
-        
-        return {
-            "status": "healthy",
-            "faiss": faiss_stats,
-            "embedding_model": settings.EMBEDDING_MODEL_NAME
-        }
-    except Exception as e:
-        logger.error(f"Health check failed: {e}")
-        return {"status": "unhealthy", "error": str(e)}
+    return {"status": "healthy", "service": "mentorship-match"}
+
+@app.get("/")
+async def root():
+    return {"message": "Mentorship Matching API", "status": "running"}  # ← Fixed!

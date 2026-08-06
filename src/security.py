@@ -1,3 +1,7 @@
+# src/security.py
+import hashlib
+import secrets
+import base64
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -5,33 +9,73 @@ from typing import Optional
 from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
-from passlib.context import CryptContext
+from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .models import User
 from .schemas import TokenData
 from .database import get_db
-from sqlalchemy.orm import Session
 
 import logging
 from fastapi import Header, Cookie
 logger = logging.getLogger("uvicorn.error")
+settings = get_settings()
 
-# --- Password Hashing ---
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+# --- Custom Password Hashing (No passlib/bcrypt) ---
+def get_password_hash(password: str) -> str:
+    """
+    Hash a password using PBKDF2 with SHA-256.
+    Format: salt$hash
+    """
+    # Generate a random salt (16 bytes = 32 hex characters)
+    salt = secrets.token_hex(16)
+    
+    # Use PBKDF2 with SHA-256, 100,000 iterations
+    password_bytes = password.encode('utf-8')
+    salt_bytes = salt.encode('utf-8')
+    
+    hash_obj = hashlib.pbkdf2_hmac(
+        'sha256',
+        password_bytes,
+        salt_bytes,
+        100000  # Number of iterations - adjust based on your security needs
+    )
+    
+    # Convert to base64 for storage
+    hash_b64 = base64.b64encode(hash_obj).decode('utf-8')
+    
+    # Return salt + hash separated by $
+    return f"{salt}${hash_b64}"
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verifies a plain-text password against a hashed password."""
-    return pwd_context.verify(plain_password, hashed_password)
-
-def get_password_hash(password: str) -> str:
-    """Hashes a plain-text password."""
-    return pwd_context.hash(password)
+    """
+    Verify a password against its hash.
+    """
+    # Split the stored hash into salt and hash
+    parts = hashed_password.split('$')
+    if len(parts) != 2:
+        return False
+    
+    salt = parts[0]
+    stored_hash_b64 = parts[1]
+    
+    # Hash the input password with the same salt
+    password_bytes = plain_password.encode('utf-8')
+    salt_bytes = salt.encode('utf-8')
+    
+    hash_obj = hashlib.pbkdf2_hmac(
+        'sha256',
+        password_bytes,
+        salt_bytes,
+        100000
+    )
+    hash_b64 = base64.b64encode(hash_obj).decode('utf-8')
+    
+    # Compare the hashes using constant-time comparison
+    return secrets.compare_digest(hash_b64, stored_hash_b64)
 
 # --- JWT Token Handling ---
-# Avoid accessing settings at import time to prevent startup failures if .env is missing
-
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")  # Endpoint for token request
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     """Creates a JWT access token."""
@@ -49,7 +93,6 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
     encoded_jwt = jwt.encode(to_encode, secret_key, algorithm=algorithm)
     return encoded_jwt
 
-# --- NEW: User Retrieval and Authentication ---
 def get_user(db: Session, username: str) -> Optional[User]:
     """Retrieves a user from the database by username."""
     return db.query(User).filter(User.username == username).first()
@@ -82,22 +125,11 @@ def get_current_user(
         detail="Could not validate credentials",
     )
 
-    # Log presence (not full token) to help debugging
-    logger.info(
-        "get_current_user called — Authorization header present: %s ; cookie present: %s",
-        bool(authorization),
-        bool(access_token_cookie or request.cookies.get("access_token")),
-    )
-
-    # Prefer Authorization header if it is a Bearer token
     token = None
     if authorization:
         if authorization.startswith("Bearer "):
             token = authorization.split(" ", 1)[1]
-        else:
-            logger.info("Authorization header present but not Bearer.")
 
-    # Fallback to cookie (either explicit Cookie param or request.cookies)
     if not token:
         token = access_token_cookie or request.cookies.get("access_token")
 
